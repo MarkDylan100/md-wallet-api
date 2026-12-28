@@ -1,0 +1,14 @@
+# Keep secrets, local builds and dependencies out of the Docker build context
+.git
+node_modules
+build
+build-scripts
+storage
+.env
+.env.*
+!.env.example
+*service-account*.json
+*-firebase-adminsdk-*.json
+.claude
+*.log
+.DS_Store

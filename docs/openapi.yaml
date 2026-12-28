@@ -1,0 +1,504 @@
+# OpenAPI 3 description of md-wallet-api (served at /docs). Update it when routes change.
+openapi: 3.0.3
+info:
+  title: MD Wallet API
+  version: 1.0.0
+  description: >-
+    A wallet and payment service shared by several projects. Each project (KuyaFix, ...) has its own
+    API key, payment gateway keys and callback URL, and sees only its own wallets and payments.
+    Only project backends call it: never put the API key in an app or a web page.
+
+
+    Amounts are in the project's currency (PHP by default), as decimal numbers, e.g. 150.50.
+    Owners are any string the project chooses (e.g. `customer-12`, `worker:<uuid>`); each owner has one wallet.
+    References are chosen by the project and unique within it: sending the same reference twice
+    never moves money twice (ledger entries return `duplicate: true`).
+
+
+    Every response uses one envelope:
+
+    ```json
+
+    { "data": <any>, "message": "string", "error_code": "E_...", "error": <details>,
+    "pagination": { "page", "per_page", "order_by", "search", "filter", "total_pages", "total_items" } }
+
+    ```
+
+    List endpoints accept `page`, `per_page` (1-100), `order_by` (`column|ASC` / `column|DESC`), `search` and
+    repeatable `filter=column|value`.
+
+
+    **Callbacks.** When a checkout is paid, the service POSTs to the project's callback URL:
+    `{ "event": "payment.succeeded", "project": "<slug>", "payment": Payment }` with the headers
+    `X-Wallet-Event: payment.succeeded` and `X-Wallet-Signature: t=<unix seconds>,v1=<hex>`, where
+    v1 = HMAC-SHA256 of `<t>.<raw body>` with the project's callback secret. Reject t older than 5 minutes.
+    Answer 2xx when handled; anything else is retried (after 1 and 3 seconds, then with backoff for up to 20 attempts).
+    Top-ups (`purpose: topup`) are credited to the wallet before the callback is sent.
+servers:
+  - url: /
+security:
+  - apiKey: []
+tags:
+  - name: Project
+  - name: Wallets
+  - name: Ledger
+  - name: Payments
+  - name: Withdrawals
+  - name: Reports
+  - name: Webhooks
+paths:
+  /health:
+    get:
+      tags: [Project]
+      summary: Liveness and database check
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+  /v1/project:
+    get:
+      tags: [Project]
+      summary: The calling project, its gateways and their limits
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data: { $ref: '#/components/schemas/Project' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/wallets:
+    get:
+      tags: [Wallets]
+      summary: Wallets of the project
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+        - { name: owner_prefix, in: query, description: 'Comma-separated owner prefixes, e.g. customer-,worker:', schema: { type: string } }
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/per_page'
+        - $ref: '#/components/parameters/search'
+      responses:
+        '200': { $ref: '#/components/responses/List' }
+  /v1/wallets/id/{id}:
+    get:
+      tags: [Wallets]
+      summary: One wallet with its 50 latest transactions
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/wallets/id/{id}/adjust:
+    post:
+      tags: [Wallets]
+      summary: Manual correction by staff
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, amount, note]
+              properties:
+                type: { type: string, enum: [credit, debit] }
+                amount: { type: number }
+                note: { type: string, description: 3-255 characters }
+                reference: { type: string, description: Optional idempotency reference }
+      responses:
+        '200': { $ref: '#/components/responses/LedgerResult' }
+  /v1/wallets/{owner}:
+    parameters: [{ $ref: '#/components/parameters/owner' }]
+    put:
+      tags: [Wallets]
+      summary: The owner's wallet, created if needed (idempotent)
+      responses:
+        '200': { $ref: '#/components/responses/WalletResult' }
+    get:
+      tags: [Wallets]
+      summary: The owner's wallet
+      responses:
+        '200': { $ref: '#/components/responses/WalletResult' }
+        '404': { description: No wallet (E_NO_WALLET) }
+  /v1/wallets/{owner}/transactions:
+    get:
+      tags: [Wallets]
+      summary: The owner's wallet history, newest first
+      parameters:
+        - $ref: '#/components/parameters/owner'
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/per_page'
+      responses:
+        '200': { $ref: '#/components/responses/List' }
+
+  /v1/ledger/credit:
+    post:
+      tags: [Ledger]
+      summary: Add to an owner's wallet
+      requestBody: { $ref: '#/components/requestBodies/LedgerEntry' }
+      responses:
+        '201': { $ref: '#/components/responses/LedgerResult' }
+        '200': { description: 'Duplicate reference: the first result, with duplicate: true' }
+  /v1/ledger/debit:
+    post:
+      tags: [Ledger]
+      summary: Take from an owner's wallet
+      requestBody: { $ref: '#/components/requestBodies/LedgerEntry' }
+      responses:
+        '201': { $ref: '#/components/responses/LedgerResult' }
+        '200': { description: 'Duplicate reference: the first result, with duplicate: true' }
+        '400': { description: Not enough balance (E_INSUFFICIENT_BALANCE) }
+  /v1/transactions:
+    get:
+      tags: [Ledger]
+      summary: Ledger entries of the project
+      parameters:
+        - { name: wallet_id, in: query, schema: { type: integer } }
+        - { name: type, in: query, schema: { type: string, enum: [credit, debit] } }
+        - { name: source, in: query, schema: { type: string } }
+        - { name: reference, in: query, description: Comma-separated references, schema: { type: string } }
+        - $ref: '#/components/parameters/from'
+        - $ref: '#/components/parameters/to'
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/per_page'
+        - $ref: '#/components/parameters/search'
+      responses:
+        '200': { $ref: '#/components/responses/List' }
+
+  /v1/payments/checkout:
+    post:
+      tags: [Payments]
+      summary: Start an online checkout with the project's gateway
+      description: >-
+        Return pages must be https (gateways require it); otherwise this service's own result pages are used.
+        An unpaid reference returns its still-open checkout, or 409 E_DUPLICATE_REFERENCE unless allow_retry is true.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reference, amount, name]
+              properties:
+                reference: { type: string }
+                amount: { type: number }
+                name: { type: string, description: Shown on the checkout page }
+                description: { type: string }
+                owner: { type: string, nullable: true }
+                purpose: { type: string, description: 'topup credits the owner''s wallet when paid; anything else (e.g. booking) is only recorded', default: payment }
+                success_url: { type: string }
+                cancel_url: { type: string }
+                metadata: { type: object, nullable: true, description: Sent back in the callback }
+                gateway: { type: string, description: Default is the project's default gateway, example: paymongo }
+                process_fee: { type: number }
+                allow_retry: { type: boolean }
+      responses:
+        '201': { $ref: '#/components/responses/CheckoutResult' }
+        '409': { description: Already paid (E_ALREADY_PAID) or reference used (E_DUPLICATE_REFERENCE) }
+        '422': { description: Gateway not set up (E_GATEWAY_NOT_CONFIGURED), amount below the gateway minimum, or validation }
+        '403': { description: Live keys while live payments are off (E_LIVE_DISABLED) }
+  /v1/payments/wallet:
+    post:
+      tags: [Payments]
+      summary: Pay from the owner's wallet balance
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reference, amount, owner]
+              properties:
+                reference: { type: string }
+                amount: { type: number }
+                owner: { type: string }
+                description: { type: string }
+                purpose: { type: string }
+                metadata: { type: object, nullable: true }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '400': { description: Not enough balance (E_INSUFFICIENT_BALANCE) }
+  /v1/payments:
+    get:
+      tags: [Payments]
+      summary: Payments of the project
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+        - { name: purpose, in: query, schema: { type: string } }
+        - { name: source, in: query, description: Gateway name or wallet, schema: { type: string } }
+        - { name: owner, in: query, schema: { type: string } }
+        - $ref: '#/components/parameters/from'
+        - $ref: '#/components/parameters/to'
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/per_page'
+        - $ref: '#/components/parameters/search'
+      responses:
+        '200': { $ref: '#/components/responses/List' }
+  /v1/payments/id/{id}:
+    get:
+      tags: [Payments]
+      summary: One payment with its ledger entries and the gateway's view (gateway_session)
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/payments/{reference}:
+    get:
+      tags: [Payments]
+      summary: The latest payment for a reference, checked with the gateway while pending
+      parameters:
+        - { name: reference, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { $ref: '#/components/responses/CheckoutResult' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/withdrawals:
+    post:
+      tags: [Withdrawals]
+      summary: Request a payout; the amount is held from the wallet
+      description: One pending request per owner. Limits and account checks are the project's rules.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [owner, amount, method, account_name, account_number]
+              properties:
+                owner: { type: string }
+                amount: { type: number }
+                method: { type: string, example: gcash }
+                account_name: { type: string }
+                account_number: { type: string }
+                bank_name: { type: string, nullable: true }
+      responses:
+        '201': { $ref: '#/components/responses/Ok' }
+        '400': { description: Not enough balance (E_INSUFFICIENT_BALANCE) }
+        '409': { description: A request is already pending }
+    get:
+      tags: [Withdrawals]
+      summary: Withdrawal requests, newest first
+      parameters:
+        - { name: owner, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [pending, approved, rejected, cancelled] } }
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/per_page'
+        - $ref: '#/components/parameters/search'
+      responses:
+        '200': { $ref: '#/components/responses/List' }
+  /v1/withdrawals/stats:
+    get:
+      tags: [Withdrawals]
+      summary: Count and amount per status
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+  /v1/withdrawals/{id}/approve:
+    post:
+      tags: [Withdrawals]
+      summary: Mark as paid out (send the money first)
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payout_reference]
+              properties:
+                payout_reference: { type: string }
+                reviewed_by: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '409': { description: Not pending }
+  /v1/withdrawals/{id}/reject:
+    post:
+      tags: [Withdrawals]
+      summary: Reject; the held amount is refunded
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+                reviewed_by: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '409': { description: Not pending }
+  /v1/withdrawals/{id}/cancel:
+    post:
+      tags: [Withdrawals]
+      summary: Cancelled by the owner while pending; the held amount is refunded
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [owner]
+              properties:
+                owner: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+
+  /v1/reports/stats:
+    get:
+      tags: [Reports]
+      summary: Payment totals, daily amounts, methods and balances by owner kind
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 7, maximum: 366, default: 30 } }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+
+  /webhooks/{gateway}:
+    post:
+      tags: [Webhooks]
+      summary: Gateway webhook (set this URL in the gateway's dashboard)
+      description: >-
+        One URL per gateway for every project, e.g. /webhooks/paymongo. The checkout id finds the payment and so the
+        project whose webhook secret must verify the signature. Paid checkouts are settled and reported to the project.
+      security: []
+      parameters:
+        - { name: gateway, in: path, required: true, schema: { type: string, example: paymongo } }
+      responses:
+        '200': { description: Handled or ignored }
+        '401': { description: Bad signature }
+
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      description: 'The project''s API key (mdw_...), as Authorization: Bearer <key> or X-Api-Key: <key>'
+  parameters:
+    id: { name: id, in: path, required: true, schema: { type: integer } }
+    owner: { name: owner, in: path, required: true, description: URL-encoded owner, schema: { type: string } }
+    page: { name: page, in: query, schema: { type: integer } }
+    per_page: { name: per_page, in: query, schema: { type: integer } }
+    search: { name: search, in: query, schema: { type: string } }
+    from: { name: from, in: query, schema: { type: string, format: date } }
+    to: { name: to, in: query, schema: { type: string, format: date } }
+  requestBodies:
+    LedgerEntry:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [owner, amount, reference]
+            properties:
+              owner: { type: string }
+              amount: { type: number }
+              reference: { type: string, description: Idempotency key within the project }
+              note: { type: string }
+              source: { type: string }
+              create_if_missing: { type: boolean, description: Credits create the wallet by default }
+  responses:
+    Ok:
+      description: OK
+      content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } }
+    List:
+      description: A page of rows
+      content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } }
+    NotFound:
+      description: Not found (E_NOT_FOUND)
+    Unauthorized:
+      description: Missing or invalid API key (E_NO_API_KEY, E_INVALID_API_KEY)
+    WalletResult:
+      description: The wallet, with pending_withdrawal and last_payout_account
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Envelope'
+              - properties:
+                  data: { $ref: '#/components/schemas/Wallet' }
+    LedgerResult:
+      description: '{ wallet, transaction, duplicate }'
+      content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } }
+    CheckoutResult:
+      description: '{ payment, checkout_url }'
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Envelope'
+              - properties:
+                  data:
+                    type: object
+                    properties:
+                      payment: { $ref: '#/components/schemas/Payment' }
+                      checkout_url: { type: string, nullable: true }
+  schemas:
+    Envelope:
+      type: object
+      properties:
+        data: {}
+        message: { type: string }
+        error_code: { type: string }
+        error: {}
+        pagination:
+          type: object
+          properties:
+            page: { type: integer }
+            per_page: { type: integer }
+            total_pages: { type: integer }
+            total_items: { type: integer }
+    Project:
+      type: object
+      properties:
+        slug: { type: string }
+        name: { type: string }
+        currency: { type: string }
+        callback_url: { type: string, nullable: true }
+        live_payments_allowed: { type: boolean }
+        gateways:
+          type: array
+          items:
+            type: object
+            properties:
+              gateway: { type: string }
+              label: { type: string }
+              mode: { type: string, enum: [test, live] }
+              test_mode: { type: boolean }
+              is_default: { type: boolean }
+              min_amount: { type: number }
+              currencies: { type: array, items: { type: string } }
+    Wallet:
+      type: object
+      properties:
+        id: { type: integer }
+        owner: { type: string }
+        balance: { type: number }
+        previous_balance: { type: number }
+        status: { type: string }
+        pending_withdrawal: { type: object, nullable: true }
+        last_payout_account: { type: object, nullable: true }
+        created_at: { type: string }
+        updated_at: { type: string }
+    Payment:
+      type: object
+      properties:
+        id: { type: integer }
+        reference: { type: string }
+        owner: { type: string, nullable: true }
+        purpose: { type: string }
+        description: { type: string, nullable: true }
+        payment_reference: { type: string, description: Gateway checkout id, or WALLET-<transaction id> }
+        checkout_url: { type: string, nullable: true }
+        amount: { type: number }
+        process_fee: { type: number }
+        gross_amount: { type: number }
+        amount_paid: { type: number }
+        currency: { type: string }
+        status: { type: string, enum: [pending, partial, success, failed, cancelled, refunded, expired] }
+        payment_method: { type: string, nullable: true }
+        source: { type: string, description: Gateway name or wallet }
+        metadata: { type: object, nullable: true }
+        callback_status: { type: string, nullable: true }
+        paid_at: { type: string, nullable: true }
+        created_at: { type: string }
+        updated_at: { type: string }

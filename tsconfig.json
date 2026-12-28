@@ -1,0 +1,27 @@
+{
+  "ts-node": {
+    "require": ["tsconfig-paths/register"],
+    // Load the global type files (src/types/*.d.ts, environment.d.ts)
+    "files": true
+  },
+  "compilerOptions": {
+    "target": "es2020",
+    "lib": ["es2020"],
+    "module": "commonjs",
+    "rootDir": "src",
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./src/*"]
+    },
+    "resolveJsonModule": true,
+    "allowJs": true,
+    "outDir": "build",
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "strict": true,
+    "noImplicitAny": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*.ts", "environment.d.ts"],
+  "exclude": ["node_modules", "build"]
+}
