@@ -192,13 +192,26 @@ paths:
                 cancel_url: { type: string }
                 metadata: { type: object, nullable: true, description: Sent back in the callback }
                 gateway: { type: string, description: Default is the project's default gateway, example: paymongo }
-                process_fee: { type: number }
+                pass_fee: { type: boolean, description: 'The payer covers the gateway fee: charged amount + fee for payment_method; amount is what is left (top-ups credit it)' }
+                payment_method: { type: string, description: 'Required with pass_fee; the checkout offers only this method (see GET /v1/payments/fees)', example: gcash }
                 allow_retry: { type: boolean }
       responses:
         '201': { $ref: '#/components/responses/CheckoutResult' }
         '409': { description: Already paid (E_ALREADY_PAID) or reference used (E_DUPLICATE_REFERENCE) }
         '422': { description: Gateway not set up (E_GATEWAY_NOT_CONFIGURED), amount below the gateway minimum, or validation }
         '403': { description: Live keys while live payments are off (E_LIVE_DISABLED) }
+  /v1/payments/fees:
+    get:
+      tags: [Payments]
+      summary: What the payer pays per method when the fee is passed on
+      description: >-
+        For each method: amount (what is left), fee (gateway fee plus tax on it), total (what the payer pays).
+        The charge is grossed up so that total minus the gateway's fee and tax is at least amount.
+      parameters:
+        - { name: amount, in: query, required: true, schema: { type: number } }
+        - { name: gateway, in: query, schema: { type: string } }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
   /v1/payments/wallet:
     post:
       tags: [Payments]
@@ -489,9 +502,10 @@ components:
         description: { type: string, nullable: true }
         payment_reference: { type: string, description: Gateway checkout id, or WALLET-<transaction id> }
         checkout_url: { type: string, nullable: true }
-        amount: { type: number }
-        process_fee: { type: number }
-        gross_amount: { type: number }
+        amount: { type: number, description: What the payer is charged }
+        process_fee: { type: number, description: The gateway fee in amount that the payer covered (pass_fee), else 0 }
+        gross_amount: { type: number, description: 'amount − process_fee: what the payment is worth to the project' }
+        checkout_method: { type: string, nullable: true, description: The only method offered when the fee was passed on }
         amount_paid: { type: number }
         currency: { type: string }
         status: { type: string, enum: [pending, partial, success, failed, cancelled, refunded, expired] }

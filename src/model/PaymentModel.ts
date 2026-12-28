@@ -19,6 +19,8 @@ interface PaymentModel {
     currency: string
     status: PaymentStatus
     payment_method: string | null
+    /** The only method the checkout offers when its fee was passed on to the payer */
+    checkout_method: string | null
     /** The gateway (e.g. paymongo), or wallet */
     source: string
     success_url: string | null

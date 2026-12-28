@@ -1,15 +1,17 @@
 import { Router, Request, Response } from 'express'
-import { body, param } from 'express-validator'
+import { body, param, query as queryParam } from 'express-validator'
 import { validate } from '@/middleware/validatorMiddleware'
 import paginationMiddleware from '@/middleware/paginationMiddleware'
 import PaginationQuery from '@/libs/mysql/queryBuilder/PaginationQuery'
 import { dateRange, paged, str } from '@/libs/listQuery'
 import PaymentModel from '@/model/PaymentModel'
+import { gatewayForCheckout } from '@/services/ProjectService'
+import { quoteFees } from '@/services/FeeService'
 import { createCheckout, getPaymentById, getPaymentByReference, payFromWallet, reconcilePayment } from '@/services/PaymentService'
 
 const LIST_COLUMNS = [
-    'id', 'reference', 'owner', 'purpose', 'description', 'payment_reference', 'amount', 'process_fee', 'amount_paid', 'currency',
-    'status', 'payment_method', 'source', 'callback_status', 'paid_at', 'created_at',
+    'id', 'reference', 'owner', 'purpose', 'description', 'payment_reference', 'amount', 'process_fee', 'gross_amount', 'amount_paid', 'currency',
+    'status', 'payment_method', 'checkout_method', 'source', 'callback_status', 'paid_at', 'created_at',
 ]
 
 const publicPayment = ({ project_id, ...payment }: PaymentModel) => payment
@@ -19,9 +21,32 @@ export default () => {
     const api = Router()
 
     /**
+     * GET /v1/payments/fees?amount&gateway → what the payer pays per method when the fee is passed
+     * on: { gateway, currency, min_amount, tax_rate, methods: [{ method, label, rate, amount, fee, total, below_minimum }] }
+     */
+    api.get('/fees', [
+        queryParam('amount').isFloat({ gt: 0, max: 10000000 }).withMessage('amount must be a positive number').toFloat(),
+        queryParam('gateway').optional().isString(),
+        validate,
+    ], async (req: Request, res: Response) => {
+        const { gateway } = await gatewayForCheckout(req.project!.id, req.query.gateway as string | undefined)
+        res.responser(200, {
+            data: {
+                gateway: gateway.name,
+                currency: req.project!.currency,
+                min_amount: gateway.minAmount,
+                tax_rate: gateway.feeTaxRate,
+                methods: quoteFees(gateway, Math.round(Number(req.query.amount) * 100) / 100),
+            },
+        })
+    })
+
+    /**
      * POST /v1/payments/checkout
-     * { reference, amount, name, description?, owner?, purpose?, success_url?, cancel_url?, metadata?, gateway?, process_fee?, allow_retry? }
-     * → { payment, checkout_url }. purpose topup credits the owner's wallet when paid.
+     * { reference, amount, name, description?, owner?, purpose?, success_url?, cancel_url?, metadata?, gateway?,
+     *   pass_fee?, payment_method?, allow_retry? }
+     * → { payment, checkout_url }. purpose topup credits the owner's wallet when paid. With pass_fee the
+     * payer is charged amount + the gateway's fee for payment_method (see GET /fees) and amount is what is left.
      */
     api.post('/checkout', [
         body('reference').isString(),
@@ -34,7 +59,8 @@ export default () => {
         body('cancel_url').optional({ nullable: true }).isURL({ require_protocol: true, require_tld: false }),
         body('metadata').optional({ nullable: true }).isObject(),
         body('gateway').optional().isString(),
-        body('process_fee').optional().isFloat({ min: 0 }).toFloat(),
+        body('pass_fee').optional().isBoolean().toBoolean(),
+        body('payment_method').optional({ nullable: true }).isString(),
         body('allow_retry').optional().isBoolean().toBoolean(),
         validate,
     ], async (req: Request, res: Response) => {

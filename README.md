@@ -49,6 +49,25 @@ Only a hash of the API key is stored: a lost key can only be replaced (`rotate-k
 
 Live keys (`sk_live_...`) are refused unless `ALLOW_LIVE_PAYMENTS=true`.
 
+## Passing the gateway fee on to the payer
+
+Send `pass_fee: true` and a `payment_method` (e.g. `gcash`) with `POST /v1/payments/checkout`: the payer
+is charged the amount plus the gateway's fee for that method, the checkout offers only that method,
+and the payment is worth exactly `amount` afterwards (a top-up credits `amount`). Show the payer the
+totals first with `GET /v1/payments/fees?amount=`. Each gateway lists its methods and standard fees
+(`methods`, `feeTaxRate`); PayMongo's are in `src/gateways/paymongo/PaymongoGateway.ts`.
+
+Why not just add the fee of the amount? The gateway takes its fee from the whole charge, including
+the part added for the fee. The charge G that leaves A is found by solving
+`G − (1 + tax) × (rate × G + fixed) = A`:
+
+```
+G = (A + (1 + tax) × fixed) / (1 − (1 + tax) × rate)
+```
+
+then rounded to the centavo and nudged up until G minus the rounded fee and tax is at least A
+(`src/services/FeeService.ts`, tested in `test/fees.test.ts`).
+
 ## Gateway webhooks
 
 Set one webhook per gateway account, pointing at `https://<this service>/webhooks/<gateway>`,

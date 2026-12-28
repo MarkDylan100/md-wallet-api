@@ -1,7 +1,7 @@
 import axios, { AxiosInstance } from 'axios'
 import { createHmac, timingSafeEqual } from 'crypto'
 import { Request } from 'express'
-import { CheckoutInput, CheckoutSession, GatewayCredentials, PaymentGateway, WebhookEvent } from '@/gateways/PaymentGateway'
+import { CheckoutInput, CheckoutSession, GatewayCredentials, PaymentGateway, PaymentMethodInfo, WebhookEvent } from '@/gateways/PaymentGateway'
 
 /**
  * PayMongo (https://developers.paymongo.com): hosted checkout sessions and the
@@ -10,7 +10,21 @@ import { CheckoutInput, CheckoutSession, GatewayCredentials, PaymentGateway, Web
  *   webhook_secret  whsk_... of the webhook pointing at POST /webhooks/paymongo
  */
 
-const PAYMENT_METHODS = ['qrph', 'card', 'gcash', 'paymaya', 'grab_pay', 'shopee_pay']
+/**
+ * Methods offered at checkout and PayMongo's standard fees (https://www.paymongo.com/pricing,
+ * read 2026-12-28; VAT-exclusive, and 12% VAT is charged on the fee). Cards use the local-card
+ * rate; international cards cost PayMongo 4.02% + ₱13.39, so the merchant absorbs the difference.
+ * Update these when PayMongo changes its prices or gives the account custom rates.
+ */
+const METHODS: PaymentMethodInfo[] = [
+    { id: 'qrph', label: 'QR Ph', fee: { percent: 1.34, fixed: 0 } },
+    { id: 'gcash', label: 'GCash', fee: { percent: 2.23, fixed: 0 } },
+    { id: 'paymaya', label: 'Maya', fee: { percent: 1.79, fixed: 0 } },
+    { id: 'grab_pay', label: 'GrabPay', fee: { percent: 1.96, fixed: 0 } },
+    { id: 'shopee_pay', label: 'ShopeePay', fee: { percent: 1.70, fixed: 0 } },
+    { id: 'card', label: 'Card (Visa / Mastercard)', fee: { percent: 3.125, fixed: 13.39 } },
+]
+const VAT_ON_FEE = 0.12
 /** PayMongo rejects checkout amounts below ₱20 */
 const MIN_AMOUNT = 20
 const SIGNATURE_TOLERANCE_SECONDS = 5 * 60
@@ -102,6 +116,8 @@ const PaymongoGateway: PaymentGateway = {
     ],
     minAmount: MIN_AMOUNT,
     currencies: ['PHP'],
+    methods: METHODS,
+    feeTaxRate: VAT_ON_FEE,
 
     modeOf: (credentials) => String(credentials.secret_key ?? '').startsWith('sk_live_') ? 'live' : 'test',
 
@@ -124,7 +140,7 @@ const PaymongoGateway: PaymentGateway = {
                     cancel_url: input.cancelUrl,
                     success_url: input.successUrl,
                     description: input.description,
-                    payment_method_types: PAYMENT_METHODS,
+                    payment_method_types: input.methods?.length ? input.methods : METHODS.map(m => m.id),
                     reference_number: input.reference,
                     metadata: { reference: input.reference, ...input.metadata },
                 },

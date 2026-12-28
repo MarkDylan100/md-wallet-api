@@ -21,6 +21,24 @@ export interface CredentialField {
     required: boolean
 }
 
+/**
+ * What the gateway charges the merchant for one payment by a method, before tax:
+ * percent of the amount paid plus a fixed amount, e.g. { percent: 3.125, fixed: 13.39 }.
+ */
+export interface FeeRate {
+    percent: number
+    fixed: number
+}
+
+export interface PaymentMethodInfo {
+    /** The gateway's id for the method, e.g. gcash */
+    id: string
+    /** Shown to payers, e.g. GCash */
+    label: string
+    /** The gateway's standard fee for this method */
+    fee: FeeRate
+}
+
 export interface CheckoutInput {
     /** Our payment reference (unique per project), shown on the gateway's receipt when supported */
     reference: string
@@ -32,6 +50,8 @@ export interface CheckoutInput {
     successUrl: string
     cancelUrl: string
     metadata: Record<string, string>
+    /** Methods the checkout page offers (ids from `methods`); all of them when not given */
+    methods?: string[]
 }
 
 export interface CheckoutSession {
@@ -62,6 +82,10 @@ export interface PaymentGateway {
     minAmount: number
     /** Currencies the gateway accepts */
     currencies: string[]
+    /** Methods the checkout can offer, with the gateway's fee for each */
+    methods: PaymentMethodInfo[]
+    /** Tax charged on the gateway's fee, e.g. 0.12 for 12% VAT (0 when none) */
+    feeTaxRate: number
 
     /** test (sandbox) or live, worked out from the keys */
     modeOf(credentials: GatewayCredentials): 'test' | 'live'

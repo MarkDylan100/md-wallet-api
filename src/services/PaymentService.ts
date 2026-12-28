@@ -9,6 +9,7 @@ import { findGateway } from '@/gateways'
 import { gatewayForCheckout, gatewayOfProject } from '@/services/ProjectService'
 import { applyLedger, assertAmount, assertOwner } from '@/services/WalletService'
 import { notifyProject } from '@/services/CallbackService'
+import { grossUp, methodOf } from '@/services/FeeService'
 
 const q = (conn: PoolConnection): QueryFn => (sql, values) => runQuery(sql, { conn, values })
 const invalid = (message: string) => ({ status: 422, message, error_code: 'E_VALIDATION' })
@@ -62,11 +63,12 @@ export const settlePayment = async (conn: PoolConnection, payment: PaymentModel,
     if (!Number(result.affectedRows)) return updated // already settled
 
     if (updated.purpose === 'topup' && updated.owner) {
+        // The top-up itself: what was paid minus the gateway fee the payer covered
         await applyLedger(conn, {
             projectId: updated.project_id,
             owner: updated.owner,
             type: 'credit',
-            amount: Number(updated.amount),
+            amount: Math.round((Number(updated.amount) - Number(updated.process_fee || 0)) * 100) / 100,
             reference: `TOPUP-${updated.reference}`,
             note: 'Wallet top-up',
             source: 'topup',
@@ -113,7 +115,13 @@ export interface CheckoutParams {
     /** Where the gateway sends the payer afterwards (https); this service's own pages otherwise */
     success_url?: string
     cancel_url?: string
-    process_fee?: number
+    /**
+     * The payer covers the gateway's fee: they are charged amount + fee for payment_method, the
+     * checkout offers only that method, and amount is what is left after the fee (top-ups credit it).
+     */
+    pass_fee?: boolean
+    /** Required with pass_fee: one of the gateway's methods (GET /v1/payments/fees) */
+    payment_method?: string
     metadata?: Record<string, any> | null
     /** Gateway to use (default: the project's default) */
     gateway?: string
@@ -132,8 +140,9 @@ const returnPage = (given: string | undefined, kind: 'success' | 'failed', refer
 }
 
 /**
- * Starts an online payment. → { payment, checkout_url }.
- * Throws 409 E_ALREADY_PAID, or 409 E_DUPLICATE_REFERENCE without allow_retry.
+ * Starts an online payment. → { payment, checkout_url }. payment.amount is what the payer is
+ * charged; with pass_fee, payment.process_fee is the fee in it and amount − process_fee is the
+ * amount asked for. Throws 409 E_ALREADY_PAID, or 409 E_DUPLICATE_REFERENCE without allow_retry.
  */
 export const createCheckout = async (conn: PoolConnection, project: ProjectModel, params: CheckoutParams) => {
     const query = q(conn)
@@ -145,43 +154,50 @@ export const createCheckout = async (conn: PoolConnection, project: ProjectModel
     const purpose = assertPurpose(params.purpose)
     const owner = params.owner ? assertOwner(params.owner) : null
     const metadata = assertMetadata(params.metadata)
-    const processFee = Math.max(Number(params.process_fee) || 0, 0)
+
+    const configured = await gatewayForCheckout(project.id, params.gateway)
+    const passFee = params.pass_fee === true
+    const method = passFee ? methodOf(configured.gateway, params.payment_method) : null
+    const charge = method ? grossUp(amount, method.fee, configured.gateway.feeTaxRate) : { total: amount, fee: 0 }
+    const checkoutMethod = method?.id ?? null
 
     const existing = await getPaymentByReference(query, project.id, reference)
     if (existing) {
         if (existing.status === 'success') throw { status: 409, message: 'This payment was already completed.', error_code: 'E_ALREADY_PAID' }
         if (!params.allow_retry) throw { status: 409, message: 'This reference is already used.', error_code: 'E_DUPLICATE_REFERENCE' }
-        // Hand back the open checkout if the gateway still accepts it
-        if (findGateway(existing.source) && (!params.gateway || params.gateway === existing.source)) {
+        // Hand back the open checkout if the gateway still accepts it and it is for the same charge
+        const sameCharge = Number(existing.amount) === charge.total && (existing.checkout_method ?? null) === checkoutMethod
+        if (findGateway(existing.source) && existing.source === configured.gateway.name) {
             const configured = await gatewayOfProject(project.id, existing.source)
             const session = configured ? await configured.gateway.getCheckout(configured.credentials, existing.payment_reference).catch(() => null) : null
             if (session?.status === 'paid') {
                 const settled = await settlePayment(conn, existing, { amountPaid: session.amountPaid, method: session.method })
                 if (settled.status === 'success') throw { status: 409, message: 'This payment was already completed.', error_code: 'E_ALREADY_PAID' }
             }
-            if (session?.status === 'open') return { payment: existing, checkout_url: session.checkoutUrl }
+            if (session?.status === 'open' && sameCharge) return { payment: existing, checkout_url: session.checkoutUrl }
         }
     }
 
-    const configured = await gatewayForCheckout(project.id, params.gateway)
     const successUrl = returnPage(params.success_url, 'success', reference)
     const cancelUrl = returnPage(params.cancel_url, 'failed', reference)
     const session = await configured.gateway.createCheckout(configured.credentials, {
-        reference, amount, currency: project.currency, name, description, successUrl, cancelUrl,
+        reference, amount: charge.total, currency: project.currency, name, description, successUrl, cancelUrl,
         metadata: { project: project.slug, purpose, ...(owner ? { owner } : {}) },
+        methods: checkoutMethod ? [checkoutMethod] : undefined,
     })
 
+    // amount: charged; process_fee: the fee the payer covers; gross_amount: what is left (the amount asked for)
     const fields = {
-        amount, process_fee: processFee, gross_amount: Math.max(amount - processFee, 0.01), currency: project.currency,
+        amount: charge.total, process_fee: charge.fee, gross_amount: amount, checkout_method: checkoutMethod, currency: project.currency,
         payment_reference: session.id, checkout_url: session.checkoutUrl, source: configured.gateway.name,
         success_url: successUrl, cancel_url: cancelUrl,
     }
     let id: number
     if (existing) {
         await query(
-            `UPDATE payments SET amount = ?, process_fee = ?, gross_amount = ?, currency = ?, payment_reference = ?, checkout_url = ?, source = ?,
+            `UPDATE payments SET amount = ?, process_fee = ?, gross_amount = ?, checkout_method = ?, currency = ?, payment_reference = ?, checkout_url = ?, source = ?,
                 success_url = ?, cancel_url = ?, metadata = COALESCE(?, metadata), status = 'pending' WHERE id = ?`,
-            [fields.amount, fields.process_fee, fields.gross_amount, fields.currency, fields.payment_reference, fields.checkout_url, fields.source,
+            [fields.amount, fields.process_fee, fields.gross_amount, fields.checkout_method, fields.currency, fields.payment_reference, fields.checkout_url, fields.source,
                 fields.success_url, fields.cancel_url, metadata ? JSON.stringify(metadata) : null, existing.id]
         )
         id = existing.id
