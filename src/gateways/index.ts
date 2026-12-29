@@ -1,8 +1,9 @@
 import { PaymentGateway } from '@/gateways/PaymentGateway'
 import PaymongoGateway from '@/gateways/paymongo/PaymongoGateway'
+import HitpayGateway from '@/gateways/hitpay/HitpayGateway'
 
 /** Every gateway this service can use. Add new ones here (see PaymentGateway.ts). */
-const GATEWAYS: PaymentGateway[] = [PaymongoGateway]
+const GATEWAYS: PaymentGateway[] = [PaymongoGateway, HitpayGateway]
 
 const byName = new Map(GATEWAYS.map(g => [g.name, g]))
 

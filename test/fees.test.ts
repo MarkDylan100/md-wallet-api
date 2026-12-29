@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import PaymongoGateway from '@/gateways/paymongo/PaymongoGateway'
+import HitpayGateway from '@/gateways/hitpay/HitpayGateway'
 import { deductionCents, grossUp, quoteFees } from '@/services/FeeService'
 
 const cents = (n: number) => Math.round(n * 100)
@@ -39,4 +40,34 @@ test('quote lists every method and flags totals below the gateway minimum', () =
     assert.equal(quotes.length, PaymongoGateway.methods.length)
     assert.ok(quotes.find(q => q.method === 'gcash')!.below_minimum)
     assert.ok(!quotes.find(q => q.method === 'card')!.below_minimum) // 15 + card fee ≥ 20
+})
+
+test('HitPay pricing page example: ₱1,000 by local card (3% + ₱15, plus 12% VAT) leaves ₱949.60', () => {
+    const card = HitpayGateway.methods.find(m => m.id === 'card_cybersource')!
+    const d = deductionCents(100000, card.fee, 0.12)
+    assert.equal(d.fee, 4500)
+    assert.equal(d.tax, 540)
+    assert.equal(100000 - d.total, 94960)
+})
+
+test('HitPay QR Ph "1% or ₱20": the ₱20 minimum fee applies to small amounts, 1% to large ones', () => {
+    const qrph = HitpayGateway.methods.find(m => m.id === 'qrph_netbank')!
+    // ₱500: 1% would be ₱5, so the ₱20 minimum (+ ₱2.40 VAT) applies
+    assert.deepEqual([grossUp(500, qrph.fee, 0.12).total, grossUp(500, qrph.fee, 0.12).fee], [522.4, 22.4])
+    // ₱5,000: 1% of the charge is above ₱20
+    const big = grossUp(5000, qrph.fee, 0.12)
+    const left = cents(big.total) - deductionCents(cents(big.total), qrph.fee, 0.12).total
+    assert.ok(left >= 500000 && left - 500000 <= 1, `${big.total} leaves ${left / 100}`)
+    assert.ok(big.fee > 22.4)
+})
+
+test('grossed-up HitPay charges leave the asked amount for every method', () => {
+    for (const method of HitpayGateway.methods) {
+        for (const amount of [1, 20, 99.99, 500, 1000, 1785.5, 5000, 50000]) {
+            const q = grossUp(amount, method.fee, 0.12)
+            const charge = cents(q.total)
+            assert.ok(charge - deductionCents(charge, method.fee, 0.12).total >= cents(amount), `${method.id} ${amount}`)
+            assert.ok((charge - 1) - deductionCents(charge - 1, method.fee, 0.12).total < cents(amount), `${method.id} ${amount}: more than needed`)
+        }
+    }
 })

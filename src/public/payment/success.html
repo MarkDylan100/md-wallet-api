@@ -19,6 +19,11 @@
   <p class="ref" id="ref"></p>
 </main>
 <script>
+        // Gateways with one return address (HitPay) add ?status=...: anything but completed is not a success
+        (function () {
+            var status = new URLSearchParams(window.location.search).get('status');
+            if (status && status !== 'completed') window.location.replace(window.location.pathname.replace(/success\.html$/, 'failed.html') + window.location.search);
+        })();
   var ref = new URLSearchParams(location.search).get('reference');
   if (ref) document.getElementById('ref').textContent = 'Reference: ' + ref;
 </script>

@@ -10,7 +10,8 @@ wallets, payments and withdrawals. Every row is tagged with its project.
   `purpose: topup` credits the owner's wallet when paid.
 - **Withdrawals**: the amount is held when requested, then paid out (approve) or refunded
   (reject or cancel). The project decides limits and who may approve.
-- **Gateways**: PayMongo today. Others plug in behind one interface (see below).
+- **Gateways**: PayMongo and HitPay. Others plug in behind one interface (see below). Each
+  checkout can name its gateway (`gateway`), so a project can switch without changing anything else.
 
 Only project **backends** call it (the API key is a server secret). Apps and admin consoles
 talk to their own backend, which checks the sign-in and then calls this service.
@@ -43,6 +44,13 @@ npm run project -- gateway kuyafix paymongo --from-env ../x/.env # or reads PAYM
 npm run project -- list
 ```
 
+HitPay: `npm run project -- gateway kuyafix hitpay` asks for the business API key, the salt of the
+webhook endpoint (Developers → Webhooks, event `payment_request.completed`, URL `<APP_URL>/webhooks/hitpay`)
+and the environment (`sandbox` or `live`); `--from-env` reads `HITPAY_API_KEY`, `HITPAY_WEBHOOK_SALT`,
+`HITPAY_ENVIRONMENT`. HitPay's sandbox does not offer the Philippine methods (GCash, QR Ph, ...).
+HitPay returns payers to `success_url` only, adding `status`: a success page should show the failed
+state when `status` is not `completed` (this service's own page does).
+
 Other commands: `update <slug> [--name] [--callback-url] [--currency] [--status]`,
 `rotate-key <slug>`, `rotate-callback-secret <slug>`, `remove-gateway <slug> <gateway>`.
 Only a hash of the API key is stored: a lost key can only be replaced (`rotate-key`).
@@ -55,7 +63,9 @@ Send `pass_fee: true` and a `payment_method` (e.g. `gcash`) with `POST /v1/payme
 is charged the amount plus the gateway's fee for that method, the checkout offers only that method,
 and the payment is worth exactly `amount` afterwards (a top-up credits `amount`). Show the payer the
 totals first with `GET /v1/payments/fees?amount=`. Each gateway lists its methods and standard fees
-(`methods`, `feeTaxRate`); PayMongo's are in `src/gateways/paymongo/PaymongoGateway.ts`.
+(`methods`, `feeTaxRate`); PayMongo's are in `src/gateways/paymongo/PaymongoGateway.ts`, HitPay's in
+`src/gateways/hitpay/HitpayGateway.ts`. A fee can also have a minimum ("1% or ₱20, whichever is
+higher"): then the charge is the higher of the formula below and `A + (1 + tax) × min`.
 
 Why not just add the fee of the amount? The gateway takes its fee from the whole charge, including
 the part added for the fee. The charge G that leaves A is found by solving

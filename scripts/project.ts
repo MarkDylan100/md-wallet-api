@@ -50,10 +50,29 @@ const assertUrl = (url: string) => {
     return url.slice(0, 500)
 }
 
+/**
+ * Asks one question at a time on ONE readline interface for the whole run: a new interface per
+ * question loses typed-ahead or pasted lines (the first one reads them all) and the next question
+ * then waits forever.
+ */
+let rl: readline.Interface | undefined
+const pending: string[] = []
+const waiting: ((line: string) => void)[] = []
+const reader = () => {
+    if (!rl) {
+        rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: !!process.stdin.isTTY })
+        rl.on('line', (line) => { const next = waiting.shift(); next ? next(line) : pending.push(line) })
+        rl.on('close', () => { while (waiting.length) waiting.shift()!('') })
+    }
+    return rl
+}
 const ask = (question: string) => new Promise<string>((resolve) => {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY })
-    rl.question(question, (answer) => { rl.close(); resolve(answer.trim()) })
+    reader()
+    process.stdout.write(question)
+    if (pending.length) return resolve(pending.shift()!.trim())
+    waiting.push((line) => resolve(line.trim()))
 })
+const closeReader = () => { rl?.close(); rl = undefined }
 
 const printKey = (label: string, value: string) => console.log(`${label}: ${value}`)
 
@@ -165,6 +184,7 @@ const main = async () => {
                 throw new Error(USAGE)
         }
     } finally {
+        closeReader()
         await db.end()
     }
 }

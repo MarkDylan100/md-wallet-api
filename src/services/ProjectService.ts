@@ -44,6 +44,8 @@ export const projectGateways = async (projectId: number): Promise<ProjectGateway
  * Throws 503 when none is set up, 403 for live keys while live payments are off.
  */
 export const gatewayForCheckout = async (projectId: number, name?: string | null): Promise<ConfiguredGateway> => {
+    // 422 E_UNKNOWN_GATEWAY for a name this service has no gateway for
+    if (name) gatewayNamed(name)
     const rows = (await projectGateways(projectId)).filter(r => findGateway(r.gateway))
     const row = name ? rows.find(r => r.gateway === name) : rows[0]
     if (!row) {

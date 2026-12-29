@@ -68,11 +68,30 @@ test('PayMongo webhook parsing and key checks', () => {
 })
 
 test('gateway registry', () => {
-    assert.deepEqual(gatewayNames(), ['paymongo'])
+    assert.deepEqual(gatewayNames(), ['paymongo', 'hitpay'])
     assert.throws(() => gateway('stripe'), (e: any) => e.error_code === 'E_UNKNOWN_GATEWAY')
 })
 
 test('callback signature is HMAC of t.body with the project secret', () => {
     const header = signBody('whsec_x', '{"a":1}', 1700000000)
     assert.equal(header, `t=1700000000,v1=${createHmac('sha256', 'whsec_x').update('1700000000.{"a":1}').digest('hex')}`)
+})
+
+test('HitPay webhook signature: HMAC-SHA256 of the raw body with the webhook salt', async () => {
+    const { verifyHitpaySignature } = await import('@/gateways/hitpay/HitpayGateway')
+    const body = Buffer.from(JSON.stringify({ id: 'abc', status: 'completed', payment_methods: ['gcash'] }))
+    const good = createHmac('sha256', 'salt1').update(body).digest('hex')
+    assert.equal(verifyHitpaySignature(good, body, 'salt1'), true)
+    assert.equal(verifyHitpaySignature(good, body, 'salt2'), false)
+    assert.equal(verifyHitpaySignature(good, Buffer.from(body.toString() + ' '), 'salt1'), false)
+    assert.equal(verifyHitpaySignature(undefined, body, 'salt1'), false)
+})
+
+test('HitPay webhook: completed payment request is a paid event; others are ignored', () => {
+    const hitpay = gateway('hitpay')
+    const body = { id: 'req_1', status: 'completed', amount: '1025.61', payment_methods: ['gcash'], payments: [{ status: 'succeeded', amount: '1025.61', payment_type: 'gcash' }] }
+    assert.equal(hitpay.webhookCheckoutId(body), 'req_1')
+    assert.deepEqual(hitpay.parseWebhook(body), { kind: 'paid', checkoutId: 'req_1', amountPaid: 1025.61, method: 'gcash' })
+    assert.equal(hitpay.parseWebhook({ ...body, status: 'pending', payments: [] }).kind, 'ignored')
+    assert.deepEqual(gatewayNames(), ['paymongo', 'hitpay'])
 })

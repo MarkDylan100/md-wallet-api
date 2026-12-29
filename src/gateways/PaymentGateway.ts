@@ -23,11 +23,13 @@ export interface CredentialField {
 
 /**
  * What the gateway charges the merchant for one payment by a method, before tax:
- * percent of the amount paid plus a fixed amount, e.g. { percent: 3.125, fixed: 13.39 }.
+ * percent of the amount paid plus a fixed amount, e.g. { percent: 3.125, fixed: 13.39 }, and at
+ * least `min` when the gateway has a minimum fee ("1% or ₱20, whichever is higher").
  */
 export interface FeeRate {
     percent: number
     fixed: number
+    min?: number
 }
 
 export interface PaymentMethodInfo {
