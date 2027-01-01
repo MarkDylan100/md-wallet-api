@@ -1,0 +1,11 @@
+{
+  // Compiles the command-line scripts the production image needs (see Dockerfile).
+  // scripts/ imports from ../src, so the root is the project: the output is
+  // build-scripts/scripts/*.js plus build-scripts/src/... for the modules they import.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "build-scripts"
+  },
+  "include": ["scripts/migrate.ts", "scripts/project.ts", "src/types/*.d.ts", "environment.d.ts"]
+}
