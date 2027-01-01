@@ -1,9 +1,9 @@
 /**
  * One-off: copies a project's wallet data from the database of its old built-in wallet
- * (wallets, transactions, payments, withdrawals tables, as in kuyafix-api) into this service.
+ * (wallets, transactions, payments, withdrawals tables) into this service.
  *
- *   npm run import:legacy -- kuyafix --from kuyafix_db           (same MySQL server)
- *   npm run import:legacy -- kuyafix --from kuyafix_db --force   replace what an earlier import copied
+ *   npm run import:legacy -- myshop --from myshop_db           (same MySQL server)
+ *   npm run import:legacy -- myshop --from myshop_db --force   replace what an earlier import copied
  *
  * The project must exist (npm run project -- create ...). Ids are new (other projects share
  * these tables); wallet links are remapped. A payment's success_endpoint for the jobs code

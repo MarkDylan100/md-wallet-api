@@ -3,7 +3,7 @@
  * in plain text; gateway keys are never taken on the command line (shell history).
  *
  *   npm run project -- list
- *   npm run project -- create <slug> --name "KuyaFix" [--callback-url https://api.example.com/wallet/v1/md-wallet/events] [--currency PHP]
+ *   npm run project -- create <slug> --name "My Shop" [--callback-url https://api.example.com/md-wallet/events] [--currency PHP]
  *   npm run project -- update <slug> [--name ...] [--callback-url <url>|none] [--status active|disabled]
  *   npm run project -- rotate-key <slug>              new API key (the old one stops working)
  *   npm run project -- rotate-callback-secret <slug>  new callback signing secret

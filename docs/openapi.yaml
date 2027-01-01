@@ -4,7 +4,7 @@ info:
   title: MD Wallet API
   version: 1.0.0
   description: >-
-    A wallet and payment service shared by several projects. Each project (KuyaFix, ...) has its own
+    A wallet and payment service shared by several projects. Each project has its own
     API key, payment gateway keys and callback URL, and sees only its own wallets and payments.
     Only project backends call it: never put the API key in an app or a web page.
 
