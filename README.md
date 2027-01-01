@@ -148,3 +148,47 @@ src/
 Run one copy per environment behind https (gateways require https return pages and webhooks);
 the `Dockerfile` builds the image and runs pending migrations on start. With more than one
 copy, set `JOBS_ENABLED=false` on all but one.
+
+### Dokploy
+
+Create an application from this repo with **Build Type: Dockerfile**, and a MySQL database in
+the same Dokploy project. On first start the migrations create `MYSQL_DATABASE` if it is missing,
+so the MySQL user needs the right to create databases, or create the database beforehand.
+
+Environment (see `.env.example` for the rest):
+
+```env
+NODE_ENV=production
+PORT=3000
+APP_URL=https://wallet.example.com
+TRUST_PROXY=1
+API_DOCS=false
+MYSQL_HOST=<the MySQL service's internal host>
+MYSQL_PORT=3306
+MYSQL_USER=...
+MYSQL_PASSWORD=...
+MYSQL_DATABASE=md_wallet_db
+WALLET_ENCRYPTION_KEY=<64 hex characters>
+ALLOW_LIVE_PAYMENTS=false
+```
+
+Add the domain (`APP_URL`'s host) with container port 3000 and HTTPS on. The health check is
+`/health`. Turn on Dokploy's scheduled MySQL backups, and keep `WALLET_ENCRYPTION_KEY` with them.
+
+`ts-node` is not in the image, so the commands from [Commands](#commands) run compiled from the
+app's **Terminal**. `create` prints the project's API key and callback secret once, so copy them:
+
+```sh
+node -r ./scripts/alias.js build-scripts/project.js create <slug> --name "<name>" \
+  --callback-url <the project's callback URL>
+node -r ./scripts/alias.js build-scripts/project.js gateway <slug> paymongo --default
+node -r ./scripts/alias.js build-scripts/project.js list
+```
+
+If the project runs in the same Dokploy project, its callback URL can use the project's App Name
+over the internal network (`http://<app name>:<port>/...`). The project calls this service the same
+way. In the gateway's dashboard, set the webhook to `<APP_URL>/webhooks/<gateway>`, for example
+`https://wallet.example.com/webhooks/paymongo`.
+
+To take live payments, set `ALLOW_LIVE_PAYMENTS=true`, redeploy, and store the live keys with
+the `gateway` command.
