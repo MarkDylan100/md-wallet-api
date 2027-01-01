@@ -1,6 +1,6 @@
 # md-wallet-api
 
-One wallet and payment service for all my projects. Each project (KuyaFix, ...) is registered
+One wallet and payment service for all my projects. Each project is registered
 here with its own API key, payment gateway keys and callback URL; it only ever sees its own
 wallets, payments and withdrawals. Every row is tagged with its project.
 
@@ -17,9 +17,9 @@ Only project **backends** call it (the API key is a server secret). Apps and adm
 talk to their own backend, which checks the sign-in and then calls this service.
 
 ```
-app ──► project backend (e.g. kuyafix-api) ──API key──► md-wallet-api ──► PayMongo
-                ▲                                            │   ▲
-                └──── signed callback: payment.succeeded ────┘   └── PayMongo webhook
+app ──► project backend ──API key──► md-wallet-api ──► PayMongo
+               ▲                             │   ▲
+               └─ signed: payment.succeeded ─┘   └── PayMongo webhook
 ```
 
 ## Run it
@@ -37,14 +37,14 @@ Keep it safe and never change it: without it the stored keys cannot be read.
 ## Add a project
 
 ```bash
-npm run project -- create kuyafix --name "KuyaFix" --callback-url https://api.example.com/wallet/v1/md-wallet/events
+npm run project -- create myshop --name "My Shop" --callback-url https://api.example.com/md-wallet/events
 #   prints the API key (mdw_...) and the callback secret (whsec_...) once: put them in the project's .env
-npm run project -- gateway kuyafix paymongo --default           # asks for the secret key and webhook secret
-npm run project -- gateway kuyafix paymongo --from-env ../x/.env # or reads PAYMONGO_SECRET_KEY / PAYMONGO_WEBHOOK_SECRET
+npm run project -- gateway myshop paymongo --default           # asks for the secret key and webhook secret
+npm run project -- gateway myshop paymongo --from-env ../x/.env # or reads PAYMONGO_SECRET_KEY / PAYMONGO_WEBHOOK_SECRET
 npm run project -- list
 ```
 
-HitPay: `npm run project -- gateway kuyafix hitpay` asks for the business API key, the salt of the
+HitPay: `npm run project -- gateway myshop hitpay` asks for the business API key, the salt of the
 webhook endpoint (Developers → Webhooks, event `payment_request.completed`, URL `<APP_URL>/webhooks/hitpay`)
 and the environment (`sandbox` or `live`); `--from-env` reads `HITPAY_API_KEY`, `HITPAY_WEBHOOK_SALT`,
 `HITPAY_ENVIRONMENT`. HitPay's sandbox does not offer the Philippine methods (GCash, QR Ph, ...).
@@ -94,7 +94,7 @@ than 2 minutes.
 When a checkout is paid, the service POSTs to the project's callback URL:
 
 ```json
-{ "event": "payment.succeeded", "project": "kuyafix", "payment": { "reference": "...", "status": "success", "metadata": { ... }, ... } }
+{ "event": "payment.succeeded", "project": "myshop", "payment": { "reference": "...", "status": "success", "metadata": { ... }, ... } }
 ```
 
 with `X-Wallet-Event: payment.succeeded` and `X-Wallet-Signature: t=<unix>,v1=<hex>`, where
