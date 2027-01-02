@@ -16,4 +16,7 @@ export const dbConfig = (): PoolOptions => ({
     // Return DECIMAL / BIGINT columns as numbers (amounts are DECIMAL(14,2))
     decimalNumbers: true,
     supportBigNumbers: true,
+    // MySQL 8 (caching_sha2_password) without TLS, e.g. Dokploy's internal network: fetch the server's
+    // RSA key to send the password. Only on a network you trust (see .env.example)
+    allowPublicKeyRetrieval: process.env.MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL === 'true',
 })

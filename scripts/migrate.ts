@@ -22,6 +22,7 @@ export const connect = (options: { database?: string | null } = {}) => mysql.cre
     password: process.env.MYSQL_PASSWORD,
     database: options.database === null ? undefined : (options.database ?? process.env.MYSQL_DATABASE),
     multipleStatements: true,
+    allowPublicKeyRetrieval: process.env.MYSQL_ALLOW_PUBLIC_KEY_RETRIEVAL === 'true',
 })
 
 export const migrationNames = () => fs.readdirSync(MIGRATIONS_DIR).filter(f => f.endsWith('.sql')).sort()
